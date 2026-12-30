@@ -6,7 +6,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Secret env check
+      - name: Other secret env check
         env:
-          SOURCE_DECRYPT_KEY: ${{ secrets.SOURCE_DECRYPT_KEY }}
+          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
         run: echo ok
