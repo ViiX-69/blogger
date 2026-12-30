@@ -1,0 +1,112 @@
+name: Yala Nal3b — Rewrite Old Posts
+
+# Manual only. There is deliberately no cron trigger here: rewriting 237
+# published articles is a one-off editorial operation, never a recurring job.
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "تنفيذ فعلي على المدونة (افتراضي: تجربة بدون نشر)"
+        required: false
+        default: false
+        type: boolean
+      phase:
+        description: "المجموعة: 1 عيوب موضوعية، 2 عناوين ثابتة، all الكل"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - "all"
+          - "1"
+          - "2"
+      limit:
+        description: "عدد المقالات في هذه الدفعة (٥ مقترح للمراجعة المتدرجة)"
+        required: false
+        default: "5"
+      offset:
+        description: "البداية من ترتيب القائمة المعتمدة"
+        required: false
+        default: "0"
+      ids:
+        description: "معرّفات محددة مفصولة بفواصل (اختياري)"
+        required: false
+        default: ""
+      repair:
+        description: "محاولة تصحيح مكثفة للمقالات اللي رفضتها بوابة الجودة"
+        required: false
+        default: false
+        type: boolean
+      fast:
+        description: "طلب واحد لكل مقال وترميم محلي للصور والعبارات (لإصلاح الدفعات المتأخرة فقط)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: yalanal3b-rewrite-old-posts
+  cancel-in-progress: false
+
+jobs:
+  rewrite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout current main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Restore encrypted source
+        uses: ./.github/actions/restore-source
+        with:
+          key: ${{ secrets.SOURCE_DECRYPT_KEY }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install image quality dependencies
+        run: python -m pip install --quiet Pillow
+
+      - name: Run content and editorial guards
+        run: python tools/check_content_filters.py
+
+      - name: Rewrite approved published posts
+        env:
+          APPLY: ${{ github.event.inputs.apply || 'false' }}
+          PHASE: ${{ github.event.inputs.phase || 'all' }}
+          LIMIT: ${{ github.event.inputs.limit || '5' }}
+          OFFSET: ${{ github.event.inputs.offset || '0' }}
+          IDS: ${{ github.event.inputs.ids || '' }}
+          REPAIR: ${{ github.event.inputs.repair || 'false' }}
+          FAST: ${{ github.event.inputs.fast || 'false' }}
+          PYTHONIOENCODING: utf-8
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+          BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
+          BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
+          BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
+          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
+        run: python tools/rewrite_old_posts.py
+
+      - name: Upload rewrite report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rewrite-old-posts-report-${{ github.run_number }}
+          path: out/reviews/rewrite-old-posts-run.json
+          if-no-files-found: warn
+
+      - name: Notify on failure
+        if: ${{ failure() }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const notify = require('./.github/scripts/notify-failure.js')
+            await notify({ github, context, core })

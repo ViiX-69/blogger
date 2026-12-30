@@ -1,0 +1,58 @@
+name: Yala Nal3b — Upgrade Old Posts
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "تطبيق التطوير فعلياً على المقالات"
+        required: false
+        default: false
+        type: boolean
+      limit:
+        description: "عدد المقالات في هذه المرة (0 = كلها)"
+        required: false
+        default: "0"
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore encrypted source
+        uses: ./.github/actions/restore-source
+        with:
+          key: ${{ secrets.SOURCE_DECRYPT_KEY }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Expand thin posts into long 3-image articles
+        env:
+          APPLY: ${{ inputs.apply || 'false' }}
+          LIMIT: ${{ inputs.limit || '0' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+          BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
+          BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
+          BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
+          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
+        run: python tools/upgrade_old_posts.py
+
+      - name: Notify on failure
+        if: ${{ failure() }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const notify = require('./.github/scripts/notify-failure.js')
+            await notify({ github, context, core })

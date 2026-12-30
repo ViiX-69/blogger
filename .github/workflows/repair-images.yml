@@ -1,0 +1,51 @@
+name: Yala Nal3b — Repair Post Images
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "تطبيق التعديلات فعلياً على المقالات"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore encrypted source
+        uses: ./.github/actions/restore-source
+        with:
+          key: ${{ secrets.SOURCE_DECRYPT_KEY }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Repair hotlinked images
+        env:
+          APPLY: ${{ inputs.apply || 'false' }}
+          MAX_POSTS: "50"
+          BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
+          BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
+          BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
+          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
+        run: python tools/repair_post_images.py
+
+      - name: Notify on failure
+        if: ${{ failure() }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const notify = require('./.github/scripts/notify-failure.js')
+            await notify({ github, context, core })

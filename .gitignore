@@ -1,0 +1,28 @@
+__pycache__/
+*.py[cod]
+.env
+*.local
+out/
+.DS_Store
+oauth_client_secret.json
+oauth_tokens.json
+client_secret_*.json
+
+# كاش ومخلفات الأدوات
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.tmp
+*.bak
+*.log
+*.swp
+*.swo
+Thumbs.db
+desktop.ini
+
+oauth_gsc_tokens.json
+
+# local snapshots and previews
+backups/
+preview/
+theme-READY-legacy-gp9.xml

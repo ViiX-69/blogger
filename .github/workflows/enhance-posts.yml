@@ -1,0 +1,76 @@
+name: Yala Nal3b — Enhance Old Posts
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "تطبيق التغييرات فعلياً على المقالات"
+        required: false
+        default: false
+        type: boolean
+      limit:
+        description: "عدد المقالات في هذه المرة (0 = كلها)"
+        required: false
+        default: "5"
+        type: string
+      mode:
+        description: "full = المقالات الإنجليزية/القصيرة، faq = إضافة أسئلة شائعة، all = الاثنان"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - full
+          - faq
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  enhance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore encrypted source
+        uses: ./.github/actions/restore-source
+        with:
+          key: ${{ secrets.SOURCE_DECRYPT_KEY }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Enhance old posts with Gemini
+        env:
+          APPLY: ${{ inputs.apply || 'false' }}
+          LIMIT: ${{ inputs.limit || '5' }}
+          MODE: ${{ inputs.mode || 'all' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+          BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
+          BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
+          BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
+          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
+        run: python tools/enhance_old_posts.py
+
+      - name: Save preview
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: enhance-old-posts-preview
+          path: out/enhance-old-posts-preview.json
+          if-no-files-found: ignore
+
+      - name: Notify on failure
+        if: ${{ failure() }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const notify = require('./.github/scripts/notify-failure.js')
+            await notify({ github, context, core })

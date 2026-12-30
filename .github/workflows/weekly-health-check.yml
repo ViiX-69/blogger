@@ -1,0 +1,126 @@
+name: Yala Nal3b — Weekly Health Check
+
+# READ-ONLY: يقرأ المقالات والكود فقط، وما يعدّل ولا يحذف ولا ينشر أي حاجة.
+on:
+  schedule:
+    - cron: "30 6 * * 0"   # الأحد 06:30 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: yalanal3b-health
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore encrypted source
+        uses: ./.github/actions/restore-source
+        with:
+          key: ${{ secrets.SOURCE_DECRYPT_KEY }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install image checks dependency
+        run: python -m pip install --quiet Pillow
+
+      - name: Regression guards (content filters + config)
+        run: python tools/check_content_filters.py
+
+      - name: Fetch live posts
+        env:
+          BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
+          BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
+          BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
+          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
+        run: python tools/fetch_all_raw.py
+
+      - name: Platform balance (all platforms)
+        run: python tools/check_platform_balance.py
+
+      - name: Full forensic audit
+        run: python tools/full_forensic_audit.py
+
+      - name: Fail on body boilerplate
+        run: |
+          python - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, ".")
+          sys.path.insert(0, "tools")
+          import auto_post as a
+          import preview_body_boilerplate as prev
+          posts = json.loads(Path("out/live-posts.json").read_text(encoding="utf-8"))
+          hits = []
+          for post in posts:
+              if a.BLOG_BOILERPLATE.search(prev.plain(post.get("content") or "")):
+                  hits.append(post.get("url", post.get("id", "")))
+          print(f"body boilerplate hits: {len(hits)}")
+          for url in hits[:20]:
+              print(" -", url)
+          if hits:
+              raise SystemExit(f"banned blog boilerplate returned in {len(hits)} posts")
+          PY
+
+      - name: Live duplicate review
+        env:
+          BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
+          BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
+          BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
+          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
+        run: python tools/check_live_post_dups.py
+
+      - name: Fail on critical audit findings
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          s = json.loads(Path("out/full-audit.json").read_text(encoding="utf-8"))["summary"]
+          print("summary:", {k: len(v) if isinstance(v, list) else v for k, v in s.items()})
+          # Rate-limited images and low-resolution thumbnails are visible in
+          # the artifact but are not proof of a broken post. Everything here
+          # is a hard editorial or policy defect.
+          critical = (
+              "banned_hits", "bad_images", "unknown_labels",
+              "posts_missing_news", "posts_missing_topic", "posts_bad_ps_parent",
+              "posts_spurious_labels", "posts_no_faq", "posts_dup_faq",
+              "posts_ad_code", "posts_hidden_text", "posts_no_rtl", "posts_no_color",
+              "untrusted_links", "blank_without_noopener",
+              "images_without_badge", "images_without_caption",
+              "duplicate_titles", "latin_heavy_posts",
+          )
+          findings = {k: len(s.get(k) or []) for k in critical if s.get(k)}
+          if findings:
+              raise SystemExit(f"critical audit findings: {findings}")
+          PY
+
+      - name: Upload audit artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yl-weekly-audit
+          path: |
+            out/full-audit.json
+            out/live-posts.json
+          if-no-files-found: ignore
+
+      - name: Notify on failure
+        if: ${{ failure() }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const notify = require('./.github/scripts/notify-failure.js')
+            await notify({ github, context, core })

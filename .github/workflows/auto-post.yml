@@ -1,0 +1,148 @@
+name: Yala Nal3b — Auto News
+
+on:
+  schedule:
+    # فحص كل ساعة (الدقيقة 17 بدل 0 عشان نتجنب زحمة GitHub على الدقيقة في الساعة).
+    # الـ dedup في state/published.json يمنع أي تكرار، فالفحص الزيادة آمن.
+    # GitHub قد يؤخر التنفيذ دقائق في أوقات الضغط.
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "تجربة بدون نشر (Dry run)"
+        required: false
+        default: false
+        type: boolean
+      force_run:
+        description: "تجاهل فاصل الـ45 دقيقة (تشغيل يدوي فقط)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: yalanal3b-auto-news
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # A scheduled event keeps the SHA from when the run was queued, which
+          # can be minutes old when GitHub delays cron. A manual run can push a
+          # state commit in that window; pinning main makes the state save step
+          # rebase onto that commit instead of conflicting with it.
+          ref: main
+
+      - name: Restore encrypted source
+        uses: ./.github/actions/restore-source
+        with:
+          key: ${{ secrets.SOURCE_DECRYPT_KEY }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install image quality dependencies
+        run: python -m pip install --quiet Pillow
+
+      - name: Regression guards (content filters + config)
+        run: python tools/check_content_filters.py
+
+      - name: Publish new gaming news
+        env:
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          FORCE_RUN: ${{ github.event.inputs.force_run || 'false' }}
+          MIN_RUN_GAP_MINUTES: ${{ github.event.inputs.force_run == 'true' && '0' || '45' }}
+          BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
+          BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
+          BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
+          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+        run: python auto_post.py
+
+      - name: Save published-state file
+        # Run even when a later article failed: posts already published in this
+        # run must be committed so the next run does not repeat them.
+        if: ${{ always() && github.event.inputs.dry_run != 'true' }}
+        env:
+          SOURCE_DECRYPT_KEY: ${{ secrets.SOURCE_DECRYPT_KEY }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python tools/vault.py encrypt-state --key-env SOURCE_DECRYPT_KEY --root .
+          git add vault/state.enc
+          if git diff --cached --quiet; then
+            echo "No state changes to commit."
+          else
+            git commit -m "chore: update auto-news published state [skip ci]"
+            git pull --rebase origin main
+            git push origin main
+          fi
+
+      - name: Notify on failure
+        if: ${{ failure() }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const notify = require('./.github/scripts/notify-failure.js')
+            await notify({ github, context, core })
+
+  # GitHub's own cron is unreliable for low-frequency jobs, but the hourly
+  # Auto News line is driven by the external dispatcher at :57. Reuse that
+  # reliable heartbeat to dispatch the conditional review/free-game lines when
+  # their cadence is due, and never when a recent run already covered it.
+  dispatch-daily:
+    needs: publish
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch due daily workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          now=$(date -u +%s)
+          hour=$(date -u +%H)
+          hour=$((10#$hour))
+
+          dispatch_if_due() {
+            wf="$1"
+            min_age="$2"
+            label="$3"
+            last=$(gh run list --workflow "$wf" --limit 1 \
+              --json createdAt --jq '.[0].createdAt // empty')
+            if [ -n "$last" ]; then
+              last_epoch=$(date -u -d "$last" +%s)
+              age=$(( (now - last_epoch) / 60 ))
+              if [ "$age" -lt "$min_age" ]; then
+                echo "$label: last run ${age}m ago; skipping (cadence ${min_age}m)"
+                return 0
+              fi
+            fi
+            echo "$label: dispatching $wf"
+            gh workflow run "$wf" --ref main
+          }
+
+          # Reviews every 4 hours, free games every 2 hours. The run list check
+          # also absorbs a delayed GitHub cron firing around the same window.
+          if [ $((hour % 4)) -eq 0 ]; then
+            dispatch_if_due daily-reviews.yml 180 "Daily Update Review"
+          fi
+          if [ $((hour % 2)) -eq 0 ]; then
+            dispatch_if_due daily-free-games.yml 90 "Daily Free Games"
+          fi
