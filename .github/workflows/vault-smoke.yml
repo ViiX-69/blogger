@@ -1,0 +1,14 @@
+name: Vault smoke
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore encrypted source
+        uses: ./.github/actions/restore-source
+        with:
+          key: ${{ secrets.SOURCE_DECRYPT_KEY }}
+      - name: Guards
+        run: python tools/check_content_filters.py
