@@ -6,5 +6,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Echo
-        run: echo ok
+      - name: Install PyNaCl
+        run: python -m pip install --quiet pynacl
+      - name: Restore encrypted source
+        env:
+          SOURCE_DECRYPT_KEY: ${{ secrets.SOURCE_DECRYPT_KEY }}
+        run: python tools/vault.py decrypt --key-env SOURCE_DECRYPT_KEY --root .
+      - name: Guards
+        run: python tools/check_content_filters.py
