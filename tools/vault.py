@@ -6,10 +6,10 @@ All real project files live inside ``vault/source.enc`` (source tree) and
 archives sealed with PyNaCl SecretBox (XSalsa20-Poly1305, 256-bit key).
 
 The key is NEVER stored in this repository. It is supplied at runtime via the
-``SOURCE_DECRYPT_KEY`` GitHub Actions secret, or locally via --key-file.
+``VAULT_PASSPHRASE`` GitHub Actions secret, or locally via --key-file.
 
 Usage:
-  python tools/vault.py decrypt   --key-env SOURCE_DECRYPT_KEY --root .
+  python tools/vault.py decrypt   --key-env VAULT_PASSPHRASE --root .
   python tools/vault.py encrypt-source --key-file <key.txt> --root .
   python tools/vault.py encrypt-state  --key-file <key.txt> --root .
   python tools/vault.py check     --key-file <key.txt> --root .
@@ -66,7 +66,7 @@ def load_key(args: argparse.Namespace) -> bytes:
     if args.key_file:
         raw = Path(args.key_file).read_text(encoding="ascii").strip()
     else:
-        name = args.key_env or "SOURCE_DECRYPT_KEY"
+        name = args.key_env or "VAULT_PASSPHRASE"
         raw = os.environ.get(name, "").strip()
         if not raw:
             raise SystemExit(f"missing key: set {name} or pass --key-file")
@@ -194,7 +194,7 @@ def write_files(root: Path, files: dict[str, bytes]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Encrypted source vault")
     parser.add_argument("command", choices=("decrypt", "encrypt-source", "encrypt-state", "check"))
-    parser.add_argument("--key-env", default="SOURCE_DECRYPT_KEY")
+    parser.add_argument("--key-env", default="VAULT_PASSPHRASE")
     parser.add_argument("--key-file")
     parser.add_argument("--root", default=".")
     parser.add_argument("--out")

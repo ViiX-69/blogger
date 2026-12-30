@@ -36,10 +36,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install vault dependency
+        run: python -m pip install --quiet pynacl
+
       - name: Restore encrypted source
-        uses: ./.github/actions/restore-source
-        with:
-          key: ${{ secrets.SOURCE_DECRYPT_KEY }}
+        env:
+          VAULT_PASSPHRASE: ${{ secrets.VAULT_PASSPHRASE }}
+        run: python tools/vault.py decrypt --key-env VAULT_PASSPHRASE --root .
 
       - name: Setup Python
         uses: actions/setup-python@v5
